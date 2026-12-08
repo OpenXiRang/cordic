@@ -1,0 +1,57 @@
+ip: cordic
+contract: { aw: 8, dw: 32 }
+base: 0x10030000
+size: 0x100
+regs:
+  - name: ctrl
+    offset: 0x00
+    desc: Control ([0] enable, [1] irq_en)
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 1 }]
+  - name: mode
+    offset: 0x04
+    desc: CORDIC mode (0 circ_rot, 1 circ_vec, 2 hyp_rot, 3 hyp_vec)
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: x_in
+    offset: 0x08
+    desc: Signed Q1.15 X input
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: y_in
+    offset: 0x0C
+    desc: Signed Q1.15 Y input
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: z_in
+    offset: 0x10
+    desc: Signed Q1.15 angle Z input (pi = 0x20000 scaled or 16384 = pi/4? Wait Q2.14 pi/4=12868)
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: cmd
+    offset: 0x14
+    desc: Write 1 to start CORDIC iterations
+    fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }]
+  - name: x_out
+    offset: 0x18
+    desc: Output X result
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: y_out
+    offset: 0x1C
+    desc: Output Y result
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: z_out
+    offset: 0x20
+    desc: Output Z angle result
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: sts
+    offset: 0x24
+    desc: Status ([0] busy, [1] done)
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: arch_id
+    offset: 0xF4
+    desc: Architecture identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: cap
+    offset: 0xF8
+    desc: Hardware capability mask
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: version
+    offset: 0xFC
+    desc: IP version identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
