@@ -1,0 +1,115 @@
+package Cordic(
+  CordicCfg(..),
+  CordicIfc(..),
+  mkCordic
+) where
+
+import ConfigReg
+import RegIf
+import CordicRegs
+
+struct CordicCfg =
+  hyperbolic :: Bool
+
+interface (CordicIfc :: # -> # -> # -> *) aw dw iters =
+  regs :: RegIf aw dw
+  irq  :: Bool {-# always_ready #-}
+
+atanQ14 :: Bit 5 -> Int 32
+atanQ14 i = case i of
+  0  -> 12868; 1  -> 7596;  2  -> 4014;  3  -> 2037
+  4  -> 1023;  5  -> 512;   6  -> 256;   7  -> 128
+  8  -> 64;    9  -> 32;    10 -> 16;    11 -> 8
+  12 -> 4;     13 -> 2;     14 -> 1;     _  -> 0
+
+atanhQ14 :: Bit 5 -> Int 32
+atanhQ14 i = case i of
+  0  -> 9000; 1  -> 4185; 2  -> 2059; 3  -> 1025
+  4  -> 512;  5  -> 256;  6  -> 128;  7  -> 64
+  8  -> 32;   9  -> 16;   10 -> 8;    11 -> 4
+  _  -> 1
+
+cordicStep :: Bool -> Bool -> Bit 5 -> (Int 32, Int 32, Int 32) -> (Int 32, Int 32, Int 32)
+cordicStep isHyp isVec idx (x, y, z) =
+  let sh :: Bit 5 = if isHyp then idx + 1 else idx
+      xSh :: Int 32 = x >> sh
+      ySh :: Int 32 = y >> sh
+      ang :: Int 32 = if isHyp then atanhQ14 idx else atanQ14 idx
+      negDir :: Bool = if isVec then y >= 0 else z < 0
+      nx :: Int 32 = if isHyp then (if negDir then x - ySh else x + ySh)
+                              else (if negDir then x + ySh else x - ySh)
+      ny :: Int 32 = if negDir then y - xSh else y + xSh
+      nz :: Int 32 = if negDir then z + ang else z - ang
+  in (nx, ny, nz)
+
+mkCRegPair :: (IsModule m c, Bits a sa) => a -> m (Reg a, Reg a)
+mkCRegPair v = do
+  arr :: Array (Reg a) <- mkCReg 2 v
+  return (primSelectFn noPosition arr 0, primSelectFn noPosition arr 1)
+
+mkCordic :: (IsModule m c, Mul (TDiv dw 8) 8 dw, Add _a 8 aw, Add _w0 32 dw) =>
+            CordicCfg -> m (CordicIfc aw dw iters)
+mkCordic cfg =
+  module
+    r :: CordicRegsIfc aw dw <- liftModule mkCordicRegs
+
+    let nIters :: Integer = valueOf iters
+        ni16 :: Bit 16 = fromInteger nIters
+
+    xr     :: Reg (Int 32) <- mkConfigReg 0
+    yr     :: Reg (Int 32) <- mkConfigReg 0
+    zr     :: Reg (Int 32) <- mkConfigReg 0
+    stIdxR :: Reg (Bit 5)  <- mkConfigReg 0
+    busyR  :: Reg Bool     <- mkConfigReg False
+    doneR  :: Reg Bool     <- mkConfigReg False
+
+    (goP0, goP1) <- mkCRegPair False
+
+    let rf :: RegIf aw dw =
+          interface RegIf
+            access req = do
+              let a :: Bit 8 = truncate req.addr
+              if req.write && a == 0x14 && r.ctrl[0:0] == 1 then action
+                let v :: Bit 32 = truncate req.wdata
+                if v[0:0] == 1 then goP1 := True else noAction
+              else noAction
+              r.regs.access req
+
+    rules
+      {-# ASSERT fire when enabled #-}
+      {-# ASSERT no implicit conditions #-}
+      "drive_regs": when True ==> action
+        r.arch_id_in 0x06000070
+        r.cap_in ((0 :: Bit 15) ++ pack cfg.hyperbolic ++ ni16)
+        r.version_in 0x00010000
+        r.x_out_in (pack xr)
+        r.y_out_in (pack yr)
+        r.z_out_in (pack zr)
+        r.sts_in ((0 :: Bit 30) ++ pack doneR ++ pack busyR)
+
+      "step_cordic": when True ==> action
+        if busyR then action
+          let isHyp :: Bool = cfg.hyperbolic && r.mode[1:1] == 1
+              isVec :: Bool = r.mode[0:0] == 1
+              (nx, ny, nz) = cordicStep isHyp isVec stIdxR (xr, yr, zr)
+          xr := nx
+          yr := ny
+          zr := nz
+          if stIdxR + 1 >= fromInteger nIters then action
+            busyR := False
+            doneR := True
+          else
+            stIdxR := stIdxR + 1
+        else if goP0 then action
+          goP0   := False
+          xr     := unpack r.x_in
+          yr     := unpack r.y_in
+          zr     := unpack r.z_in
+          stIdxR := 0
+          busyR  := True
+          doneR  := False
+        else noAction
+
+    interface
+      regs = rf
+      irq  = doneR && r.ctrl[1:1] == 1
